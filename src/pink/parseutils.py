@@ -40,7 +40,10 @@ PREFIXES: dict[str, str] = {
     "ssbd": "https://w3id.org/ssbd/",
     "owl": "http://www.w3.org/2002/07/owl#",
     "dcat": "http://www.w3.org/ns/dcat#",
-    "emmo": "https://w3id.org/emmo/hume#"
+    "emmo": "https://w3id.org/emmo/hume#",
+    "dcterm": "http://purl.org/dc/terms/",
+    "ddoc": "https://w3id.org/emmo/application/datadoc#",
+ 
 }
 
 

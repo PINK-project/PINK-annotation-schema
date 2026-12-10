@@ -210,7 +210,7 @@ def main(argv=None):
         prepare_software,
     )
 
-    onto = get_ontology("https://ssbd-ontology.github.io/core/core-inferred.ttl").load()
+    onto = get_ontology("https://w3id.org/ssbd").load()
     kw = get_keywords(theme=None)
     kw.load_yaml(
         "https://raw.githubusercontent.com/ssbd-ontology/core/refs/"
