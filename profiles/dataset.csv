@@ -21,4 +21,4 @@ rightsHolder,recommended,orcid | ror,Person or organisation owning or managing r
 theme,recommended,iri,Main controlled category or SSbD thematic area of the resource. Give the IRI of a concept in a controlled vocabulary.
 title,mandatory,string,"Human-readable title of the resource. For classes, label is preferred."
 version,recommended,string,Version name or identifier.
-wasGeneratedBy,mandatory,iri,"The process that generated the resource (typically a dataset). Particularly important to define assessments, either as types or individuals."
+wasGeneratedBy,conditional,prov:Activity,"The activity (individual) or activity type (class) that generated the dataset, if known. For an SSbD assessment, it must be a subclass of ssbd:Assessment or an individual of one in the knowledge base."

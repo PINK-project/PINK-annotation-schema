@@ -4,18 +4,24 @@ Usage: generate-graph a.csv b.csv -o graph.ttl
 
 Tables with datum columns (datumName, datumType, ...), such as datamodels_clean.csv
 made by prepare-tables, are read as datamodels with dlite. Other tables are read with tripper.
+
+The classes in the PINK KB are needed to know which values are classes (a relation to a class
+is made into a restriction). They are read from pinkkb_classes.json, written by prepare-tables
+in the folder of the CSV files. If there is no such file, they are queried from the PINK KB.
 """
 
 import argparse
 import csv
+import json
 import sys
+from pathlib import Path
 
 from tripper import Triplestore
 from tripper.datadoc import get_context, store
 from tripper.datadoc.tabledoc import TableDoc
 
 from pink.parseutils import PREFIXES as prefixes
-from pink.pinkkb import pinkkb_classes
+from pink.pinkkb import KB_CLASSES_FILE, pinkkb_classes
 
 from validation.validate import load_shapes, shacl_validate
 
@@ -59,13 +65,22 @@ def main(argv=None):
     parser.add_argument(
         "--no-pinkkb",
         action="store_true",
-        help="Do not look up existing classes in the PINKKB.",
+        help="Do not use the classes in the PINKKB (neither from the KB nor from pinkkb_classes.json).",
     )
     args = parser.parse_args(argv)
 
     context = get_context("https://w3id.org/ssbd/context/", theme=None)
     if not args.no_pinkkb:
-        context.add_context(pinkkb_classes())
+        files = {Path(f).resolve().parent / KB_CLASSES_FILE for f in args.csv_files}
+        found = [f for f in sorted(files) if f.exists()]
+        if found:
+            # Written by prepare-tables: no need to query the KB again
+            for kb_classes_file in found:
+                print(f"Classes in the PINK KB read from {kb_classes_file}")
+                with open(kb_classes_file, encoding="utf-8") as f:
+                    context.add_context(json.load(f))
+        else:
+            context.add_context(pinkkb_classes(context))
 
     datamodel_files = [f for f in args.csv_files if is_datamodel_table(f)]
     resources = []

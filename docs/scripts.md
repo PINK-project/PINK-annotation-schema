@@ -10,7 +10,7 @@ by `tripper` (and `dlite` for the datamodels), and validates them.
 
 **Usage:**
 ```bash
-prepare-tables SOURCE [--profile PROFILE] [--sheet NAME] [-o FOLDER] [-c CREDENTIALS]
+prepare-tables SOURCE [--profile PROFILE] [--sheet NAME] [-o FOLDER] [-c CREDENTIALS] [--no-pinkkb]
 ```
 `SOURCE` is the ID of a Google spreadsheet (e.g. `1o1buVRFL5wIrFxGDG6Oo7EDnA7dgxxoZRpa2JpwX0BU`
 for the PINK KB resources), an Excel file (`.xlsx`) or a CSV file.
@@ -52,11 +52,25 @@ Cells are read as the text shown in the spreadsheet (e.g. a version written as `
   Columns that are not tripper keywords are reported as errors.
 - ORCIDs are looked up anonymously, unless a credentials file is given with `-c`
   (default `credentials.json`, if it exists).
+- A value that must be of an ontology class (e.g. `wasGeneratedBy`), but is neither in the SSbD Core ontology
+  nor in the spreadsheet, is looked up in the PINKKB, e.g. an activity that was documented earlier.
+  This needs the PINKKB in `~/.config/tripper/session.yaml` (see [generate-graph](#2-prepare-the-graph-for-uploading-to-pinkkb)).
+  If the PINKKB is not configured or cannot be reached, a message is printed and the validation goes on without it.
+  Use `--no-pinkkb` to skip the lookup.
+- For a value found in the PINKKB, the log says whether it is a class (a restriction will be made for it
+  by `generate-graph`) or an individual. A KB resource is a class if it is typed `owl:Class` (or `rdfs:Class`)
+  or has a parent class (`rdfs:subClassOf`). A class with a parent class that is not typed `owl:Class` gives a warning.
 
 **Output files** (for each prepared table, e.g. `sw`):
 - `sw_clean.csv` - prepared rows without errors (rows with warnings are kept)
 - `sw_failed.csv` - rows with errors, as written in the spreadsheet, with their row number
 - `sw_log.xlsx` - errors, warnings and information, with the tab, row and column in the spreadsheet
+
+and, if the PINKKB was used, `pinkkb_classes.json` - the classes in the PINKKB, which `generate-graph`
+reads instead of querying the PINKKB again. A KB class can be written in the tables by a term made from its label
+(e.g. `My_computation` for the label "My computation"), except if it has no label or if that term
+is already in the SSbD context (e.g. `Computation`): then it must be written by its IRI,
+so that it cannot replace a term of the ontology.
 
 The datamodels get the same three files (`datamodels_clean.csv`, `datamodels_failed.csv`, `datamodels_log.xlsx`),
 with the row and column in the Dataset Type tab.
@@ -93,7 +107,10 @@ generate-graph datasettypes_clean.csv sw_clean.csv comp_clean.csv datamodels_cle
 - If new ontology classes are used, they must be added to the context configuration
 - Validates against SHACL shape definitions in the `validation/` directory
 
-NB! This script fetches classes from the PINKKB. In order to run it you
+NB! This script needs the classes in the PINKKB, to know which values are classes
+(a relation to a class is made into a restriction). It reads them from `pinkkb_classes.json`,
+written by `prepare-tables` in the folder of the CSV files. If there is no such file,
+it fetches them from the PINKKB. In order to do that (or to look up values in `prepare-tables`) you
 must make a ~/.config/tripper/session.yaml file with the information
 about the PINKKB.
 

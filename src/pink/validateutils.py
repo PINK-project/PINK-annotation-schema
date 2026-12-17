@@ -583,6 +583,7 @@ RANGES = {
 #---------- Ontology classes as range ----------
 
 OWL_CLASS = "http://www.w3.org/2002/07/owl#Class"
+CLASS_TYPES = (OWL_CLASS, "http://www.w3.org/2000/01/rdf-schema#Class")
 
 def as_list(value):
     """Return the values of a cell as a list (cells may be lists, ;-separated strings or missing)."""
@@ -613,10 +614,12 @@ def known_resources(tables, prefixes):
     return known
 
 
-def is_a(iri, class_iri, ontology, known, seen=()):
+def is_a(iri, class_iri, ontology, known, seen=(), kb=None):
     """Whether `iri` is the class `class_iri`, a subclass of it, or an individual of one of them.
 
-    Returns None if this cannot be decided: `iri` is neither in the ontology nor in `known`.
+    `iri` is looked up in the ontology, then in `known` (the spreadsheet),
+    then in `kb` (the PINK KB, see pink.pinkkb.PinkKB), if it is given.
+    Returns None if this cannot be decided: `iri` is found in none of them.
     """
     if iri == class_iri:
         return True
@@ -630,11 +633,15 @@ def is_a(iri, class_iri, ontology, known, seen=()):
         if hasattr(entity, "ancestors"):  # a class
             return cls in entity.ancestors()
         return any(cls in c.ancestors() for c in entity.is_a if hasattr(c, "ancestors"))
-    if iri in known:
-        types, parents = known[iri]
-        # A class is checked through its parents, an individual through its types
-        candidates = parents if OWL_CLASS in types else types
-        answers = [is_a(c, class_iri, ontology, known, seen + (iri,)) for c in candidates]
+    entry = known.get(iri)
+    if entry is None and kb is not None:
+        entry = kb.lookup(iri)
+    if entry is not None:
+        types, parents = entry
+        # A class is checked through its parents, an individual through its types.
+        # (A class in the KB may have parents without being typed as a class.)
+        candidates = parents + [t for t in types if t not in CLASS_TYPES]
+        answers = [is_a(c, class_iri, ontology, known, seen + (iri,), kb) for c in candidates]
         if any(answers):
             return True
         return False if any(a is False for a in answers) else None
@@ -647,8 +654,44 @@ def compact(iri, prefixes):
     return max(matches)[1] if matches else iri
 
 
-def validate_range(value, row, column, credentials, error_table, ranges, ontology, known, prefixes):
-    """Check that each IRI in `value` is of one of the `ranges` (predefined or ontology classes)."""
+def report_kb_class(iri, row, column, error_table, ontology, known, kb, prefixes):
+    """Report whether `iri`, a value found in the PINK KB, is a class or an individual.
+
+    It matters for generate-graph: a relation to a class is made into a restriction,
+    a relation to an individual is not. A KB resource is a class if it is typed owl:Class
+    (or rdfs:Class) or has a parent class (see pink.pinkkb.classes_context).
+    A class with a parent class that is not typed owl:Class gives a warning.
+    Nothing is reported for values in the ontology or in the spreadsheet.
+    """
+    if kb is None or iri in known or (ontology is not None and ontology.search_one(iri=iri) is not None):
+        return error_table
+    entry = kb.lookup(iri)
+    is_class = kb.is_class(iri)
+    if entry is None or is_class is None:
+        return error_table
+    types, _ = entry
+    name = compact(iri, prefixes)
+    if not is_class:
+        return add_error(error_table, row, column, 'Info', f'{name} is an individual in the PINK KB.')
+    if not any(t in CLASS_TYPES for t in types):
+        return add_error(error_table, row, column, 'Warning',
+                         f'{name} is a class in the PINK KB (it has a parent class), but it is not typed owl:Class. '
+                         'It is treated as a class: a restriction will be made for it. Add the type owl:Class to it in the KB.')
+    return add_error(error_table, row, column, 'Info',
+                     f'{name} is a class in the PINK KB: a restriction will be made for it.')
+
+
+# Properties for which a value that is not found (in the ontology, the spreadsheet or the PINK KB)
+# gives a warning instead of an error: the row is kept. A value of the wrong class is still an error.
+NOT_FOUND_IS_WARNING = ("wasGeneratedBy",)
+
+
+def validate_range(value, row, column, credentials, error_table, ranges, ontology, known, prefixes, kb=None):
+    """Check that each IRI in `value` is of one of the `ranges` (predefined or ontology classes).
+
+    For ontology classes, a value that is neither in the ontology nor in the spreadsheet
+    is looked up in `kb` (the PINK KB), if it is given.
+    """
     classes = [d for d in ranges if is_class_range(d)]
     for item in (value if isinstance(value, list) else [value]):
         if not isinstance(item, str):
@@ -665,17 +708,25 @@ def validate_range(value, row, column, credentials, error_table, ranges, ontolog
                 break
         else:
             # Ontology classes: the value must be the class, a subclass or an individual of it
-            answers = [is_a(item, pink.parseutils.convert_to_iri(c, prefixes) or c, ontology, known) for c in classes]
+            answers = [is_a(item, pink.parseutils.convert_to_iri(c, prefixes) or c, ontology, known, kb=kb) for c in classes]
             hint = suggest_term(item, ontology) if ontology is not None else ""
             if any(answers):
                 error_table = validate_IRIvalid(item, row, column, credentials, error_table)
+                error_table = report_kb_class(item, row, column, error_table, ontology, known, kb, prefixes)
             elif classes and all(a is False for a in answers):
                 error_table = add_error(error_table, row, column, 'Error',
                                         f'{compact(item, prefixes)} is not a {" or ".join(classes)}.')
             elif classes:
-                error_table = add_error(error_table, row, column, 'Error',
-                                        f'{compact(item, prefixes)} was not found in the ontology or in the spreadsheet '
-                                        f'(it must be a {" or ".join(classes)}).' + hint)
+                if kb is None:
+                    where = "in the ontology or in the spreadsheet, and the PINK KB was not searched"
+                elif not kb.available:
+                    where = "in the ontology or in the spreadsheet, and the PINK KB could not be reached"
+                else:
+                    where = "in the ontology, in the spreadsheet or in the PINK KB"
+                error_type = 'Warning' if column in NOT_FOUND_IS_WARNING else 'Error'
+                error_table = add_error(error_table, row, column, error_type,
+                                        f'{compact(item, prefixes)} was not found {where}. '
+                                        f'It must be a {" or ".join(classes)}.' + hint)
             else:
                 expected = " or ".join(RANGES[name].expected for name in ranges if name in RANGES)
                 error_table = add_error(error_table, row, column, 'Error',
@@ -683,7 +734,7 @@ def validate_range(value, row, column, credentials, error_table, ranges, ontolog
     return error_table
 
 
-def validate_annotations(annotation_table, profile_table, credentials, error_table, ontology=None, known=None, prefixes=None):
+def validate_annotations(annotation_table, profile_table, credentials, error_table, ontology=None, known=None, prefixes=None, kb=None):
 
     for i, row in profile_table.iterrows():
         column_name = row['column_name']
@@ -694,7 +745,7 @@ def validate_annotations(annotation_table, profile_table, credentials, error_tab
 
         if is_iri_range(row):
             validation_function = functools.partial(validate_range, ranges=get_ranges(row), ontology=ontology,
-                                                    known=known or {}, prefixes=prefixes or pink.parseutils.PREFIXES)
+                                                    known=known or {}, prefixes=prefixes or pink.parseutils.PREFIXES, kb=kb)
             validation_function.__name__ = f"validate_range({range_})"
         elif range_ == 'boolean':
             validation_function = validate_boolean
@@ -762,7 +813,7 @@ def resolve_labels(column, column_name, ontology, error_table):
     return column, error_table
 
 
-def validate_table(table, profile_table, ontology, credentials, prefixes=None, known=None):
+def validate_table(table, profile_table, ontology, credentials, prefixes=None, known=None, kb=None):
     """Validate a table against a profile table and return the error table.
 
     The columns of `table` are property names (as in the prepared tables).
@@ -770,6 +821,8 @@ def validate_table(table, profile_table, ontology, credentials, prefixes=None, k
     `prefixes` maps known prefixes to IRIs (default: the PINK prefixes).
     `known` are the resources documented in the same spreadsheet (see `known_resources`),
     used for ranges that are ontology classes.
+    `kb` is the PINK KB (see pink.pinkkb.PinkKB), where values of ranges that are ontology
+    classes are looked up if they are neither in the ontology nor in the spreadsheet.
     """
     if prefixes is None:
         prefixes = pink.parseutils.PREFIXES
@@ -837,7 +890,7 @@ def validate_table(table, profile_table, ontology, credentials, prefixes=None, k
             table[column_name], error_table = replace_short_prefixes(table[column_name].copy(deep=True), column_name, prefixes, error_table)
 
     # Validate the individual entries against the profile table
-    error_table = validate_annotations(table, profile_table, credentials, error_table, ontology, known, prefixes)
+    error_table = validate_annotations(table, profile_table, credentials, error_table, ontology, known, prefixes, kb)
     return error_table
 
 
