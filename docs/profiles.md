@@ -99,13 +99,21 @@ It is not accepted for `implementsModel` (range `ssbd:Model`), where e.g. `ssbd:
 - A resource documented in the same spreadsheet is checked through its `@type` (an individual)
   or its `subClassOf` (a class). This is how a software release in the software tab
   is accepted for `hasSoftware` (range `ssbd:Software`).
+- A value that is neither in the ontology nor in the spreadsheet is looked up in the PINK KB,
+  through its `rdf:type` (an individual) or its `rdfs:subClassOf` (a class).
+  This is how an activity documented earlier is accepted for `wasGeneratedBy` (range `prov:Activity`).
+  The log says whether such a value is a class or an individual, since a restriction is made for a class.
+  The lookup is skipped with `prepare-tables --no-pinkkb`, or if the PINK KB is not configured (see [Scripts](scripts.md)).
 - A value may be given by its label, e.g. `Random forest` for `ssbd:RandomForest`.
-- A value of the wrong class, or a value that is neither in the ontology nor in the spreadsheet,
-  is an error. For a value that is not found, a term with the same name but another prefix is suggested,
+- A value of the wrong class is an error.
+- A value that is not found (in the ontology, the spreadsheet or the PINK KB) is an error,
+  except for `wasGeneratedBy`, where it is a warning and the row is kept.
+  For a value that is not found, a term with the same name but another prefix is suggested,
   if there is one.
 
 The classes used in the profiles are `ssbd:Matter` (`chemicalClass`), `ssbd:Model` (`implementsModel`),
-`ssbd:Property` (`outputsIndicator`), `ssbd:Software` (`hasSoftware`) and `ssbd:TierLevel` (`inTierLevel`).
+`ssbd:Property` (`outputsIndicator`), `ssbd:Software` (`hasSoftware`), `ssbd:TierLevel` (`inTierLevel`)
+and `prov:Activity` (`wasGeneratedBy`).
 
 ### Prefixes
 

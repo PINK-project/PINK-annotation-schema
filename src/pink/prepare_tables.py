@@ -19,6 +19,12 @@ and the datamodels (the datum columns of the dataset type tab) are read and chec
 Rows with errors are left out of <name>_clean.csv and written to <name>_failed.csv,
 and all messages are written to <name>_log.xlsx, with the tab, row and column
 in the spreadsheet.
+
+Values that must be of an ontology class (e.g. wasGeneratedBy) and are neither in the
+SSbD Core ontology nor in the spreadsheet are looked up in the PINK KB, configured as
+PINKKB in the tripper session file (see pink.pinkkb). Use --no-pinkkb to skip this.
+The classes in the PINK KB are written to pinkkb_classes.json, which generate-graph
+uses instead of querying the KB again.
 """
 
 import argparse
@@ -185,6 +191,8 @@ def main(argv=None):
                         help="File with web service credentials (optional, without it ORCIDs are looked up anonymously).")
     parser.add_argument("--profiles", default=str(Path(__file__).resolve().parents[2] / "profiles"),
                         help="Folder with the validation profiles.")
+    parser.add_argument("--no-pinkkb", action="store_true",
+                        help="Do not look up values in the PINK KB.")
     args = parser.parse_args(argv)
 
     sheets = read_source(args.source)
@@ -221,6 +229,16 @@ def main(argv=None):
     credentials = pink.validateutils.read_credentials(SimpleNamespace(credentials_file=args.credentials))
     # Prefixes known in validation: those of the SSbD context and the PINK prefixes
     prefixes = {k: v for k, v in context.get_prefixes().items() if k} | PREFIXES
+
+    # The PINK KB, for values that are neither in the ontology nor in the spreadsheet
+    kb = None
+    if not args.no_pinkkb:
+        from pink.pinkkb import PinkKB
+        try:
+            kb = PinkKB.connect(context=context)
+        except Exception as exc:  # pylint: disable=broad-except
+            print(f"\nWarning: could not connect to the PINK KB ({exc}). "
+                  "Values are not looked up in the KB (see pink.pinkkb for the configuration).\n")
 
     # Prepare: (name of the output, profile, tab, rows of the tab, prepared table)
     prepared = []
@@ -267,7 +285,7 @@ def main(argv=None):
         print(f"\nVALIDATING {name} against profile {profile}")
         profile_table = pink.validateutils.read_profile_table(
             SimpleNamespace(profile_file=str(Path(args.profiles) / f"{profile}.csv")), prefixes)
-        errors = pink.validateutils.validate_table(table, profile_table, onto, credentials, prefixes, known)
+        errors = pink.validateutils.validate_table(table, profile_table, onto, credentials, prefixes, known, kb)
 
         # Columns that tripper does not know make generate-graph fail for the whole table
         for header in table.columns:
@@ -333,6 +351,15 @@ def main(argv=None):
         datamodels.drop(index=failed_rows).to_csv(out / "datamodels_clean.csv", index=False)
         print(f"datamodels: {len(datamodels.index.difference(failed_rows))} rows in datamodels_clean.csv, "
               f"{len(failed_rows)} rows with errors in datamodels_failed.csv, messages in datamodels_log.xlsx")
+
+    # The classes in the PINK KB, for generate-graph (so that it doesn't query the KB again).
+    # An old file is removed if the KB was not used, so that generate-graph doesn't use it.
+    from pink.pinkkb import KB_CLASSES_FILE
+    kb_classes_file = out / KB_CLASSES_FILE
+    if kb is not None and kb.write_classes_context(kb_classes_file):
+        print(f"Classes in the PINK KB written to {kb_classes_file}")
+    else:
+        kb_classes_file.unlink(missing_ok=True)
     print(f"Prepared tables written to {out}")
     return 0
 
